@@ -1,7 +1,9 @@
 // src/runWeekly.js
 import { chromium } from "playwright";
 import { scrapeSupportWeek } from "./scrapeTimesheets.js";
-import { postToSlack } from "./slack.js";
+import { postToSlack, reconcileScheduledMessage } from "./slack.js";
+import { notificationPlan, scheduledRun } from "./lib/notificationSchedule.js";
+import { addDaysYmd } from "./lib/date.js";
 
 function required(name) {
   const v = process.env[name];
@@ -56,6 +58,12 @@ async function postFailToTest(err, contextLabel) {
 }
 
 async function main() {
+  const automatic = scheduledRun();
+  const plan = automatic ? notificationPlan("weekly") : null;
+  if (automatic && !plan) {
+    console.log("Outside scheduled delivery window; skipping.");
+    return;
+  }
   const TS_USERNAME = required("TS_USERNAME");
   const TS_PASSWORD = required("TS_PASSWORD");
 
@@ -90,6 +98,9 @@ async function main() {
 
     const monYmd = ymdByIdx[1];
     const friYmd = ymdByIdx[5];
+    if (plan && (monYmd !== plan.dateYmd || friYmd !== addDaysYmd(plan.dateYmd, 4))) {
+      throw new Error("Visible Timesheets week does not match intended Monday–Friday " + plan.dateYmd);
+    }
 
     const rangeLabel =
       monYmd && friYmd
@@ -138,6 +149,10 @@ async function main() {
       lines.push("");
     }
 
+    if (plan) {
+      await reconcileScheduledMessage({ token: SLACK_BOT_TOKEN, channel: SLACK_CHANNEL_ID_LEADS, text: lines.join("\n").trim(), heading: lines[0], plan });
+      return;
+    }
     await postToSlack({
       token: SLACK_BOT_TOKEN,
       channel: SLACK_CHANNEL_ID_LEADS,

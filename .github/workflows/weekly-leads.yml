@@ -3,28 +3,50 @@ name: Leads Weekly (PROD)
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 19 * * 0" # Sunday 12:00 PM MST year-round
+    - cron: "11 0,2,4,6,8 * * 0"
+      timezone: "America/Denver"
+    - cron: "37 9 * * 0"
+      timezone: "America/Denver"
+
+concurrency:
+  group: timesheets-weekly-delivery
+  cancel-in-progress: false
 
 jobs:
   run:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Check Denver delivery window
+        id: window
+        run: |
+          node --input-type=module -e 'import { notificationPlan, scheduledRun } from "./src/lib/notificationSchedule.js"; import { appendFileSync } from "node:fs"; const plan = notificationPlan("weekly"); const allowed = !scheduledRun() || !!plan; console.log("Delivery plan:", plan, "allowed:", allowed); appendFileSync(process.env.GITHUB_OUTPUT, "allowed=" + allowed + "\n");'
+          # Node writes the gate output on its own line.
+
       - name: Setup Node
+        if: steps.window.outputs.allowed == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: "20"
 
+      - name: Verify scheduling logic
+        if: steps.window.outputs.allowed == 'true'
+        run: npm test
+
       - name: Install dependencies (no lockfile required)
+        if: steps.window.outputs.allowed == 'true'
         run: npm install
 
       - name: Install Playwright Chromium
+        if: steps.window.outputs.allowed == 'true'
         run: npx playwright install --with-deps chromium
 
       - name: Run Leads weekly
+        if: steps.window.outputs.allowed == 'true'
         env:
           TS_USERNAME: ${{ secrets.TS_USERNAME }}
           TS_PASSWORD: ${{ secrets.TS_PASSWORD }}

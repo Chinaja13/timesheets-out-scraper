@@ -8,28 +8,50 @@ on:
         required: false
         default: ""
   schedule:
-    - cron: "7 13 * * 1-5" # 6:07 AM MST year-round
+    - cron: "17 18,22 * * 0-4"
+      timezone: "America/Denver"
+    - cron: "23 0,2,4,6 * * 1-5"
+      timezone: "America/Denver"
+
+concurrency:
+  group: timesheets-daily-delivery
+  cancel-in-progress: false
 
 jobs:
   run:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Check Denver delivery window
+        id: window
+        run: |
+          node --input-type=module -e 'import { notificationPlan, scheduledRun } from "./src/lib/notificationSchedule.js"; import { appendFileSync } from "node:fs"; const plan = notificationPlan("daily"); const allowed = !scheduledRun() || !!plan; console.log("Delivery plan:", plan, "allowed:", allowed); appendFileSync(process.env.GITHUB_OUTPUT, "allowed=" + allowed + "\n");'
+          # Node writes the gate output on its own line.
+
       - name: Setup Node
+        if: steps.window.outputs.allowed == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: "20"
 
+      - name: Verify scheduling logic
+        if: steps.window.outputs.allowed == 'true'
+        run: npm test
+
       - name: Install dependencies (no lockfile required)
+        if: steps.window.outputs.allowed == 'true'
         run: npm install
 
       - name: Install Playwright Chromium
+        if: steps.window.outputs.allowed == 'true'
         run: npx playwright install --with-deps chromium
 
       - name: Run Tier2 daily
+        if: steps.window.outputs.allowed == 'true'
         env:
           DATE_YMD: ${{ github.event.inputs.date_ymd || '' }}
           TS_USERNAME: ${{ secrets.TS_USERNAME }}

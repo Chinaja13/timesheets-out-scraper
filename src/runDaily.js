@@ -1,7 +1,8 @@
 // src/runDaily.js
 import { chromium } from "playwright";
 import { scrapeWhoIsOutToday } from "./scrapeTimesheets.js";
-import { postToSlack } from "./slack.js";
+import { postToSlack, reconcileScheduledMessage } from "./slack.js";
+import { notificationPlan, scheduledRun } from "./lib/notificationSchedule.js";
 
 function required(name) {
   const v = process.env[name];
@@ -45,6 +46,12 @@ async function postFailToTest(err, contextLabel) {
 }
 
 async function main() {
+  const automatic = scheduledRun();
+  const plan = automatic ? notificationPlan("daily") : null;
+  if (automatic && !plan) {
+    console.log("Outside scheduled delivery window; skipping.");
+    return;
+  }
   const TS_USERNAME = required("TS_USERNAME");
   const TS_PASSWORD = required("TS_PASSWORD");
 
@@ -54,7 +61,7 @@ async function main() {
 
   const SUPPORT_TEAM_NAMES = required("SUPPORT_TEAM_NAMES");
 
-  const DATE_YMD = (process.env.DATE_YMD || "").trim() || ymdNowDenver();
+  const DATE_YMD = plan?.dateYmd || (process.env.DATE_YMD || "").trim() || ymdNowDenver();
   const dayLabel = fmtDayLabel(DATE_YMD);
 
   const browser = await chromium.launch({ headless: true });
@@ -71,6 +78,7 @@ async function main() {
     // Decide whether to post (only if someone out)
     const items = result.supportOnly || [];
     if (!items.length) {
+      if (plan) await reconcileScheduledMessage({ token: SLACK_BOT_TOKEN, channel: SLACK_CHANNEL_ID_TIER2, text: "", heading: `*${dayLabel}*`, plan });
       console.log("No one out — no Tier2 post.");
       return;
     }
@@ -94,6 +102,10 @@ async function main() {
       else lines.push(`${n} will be out part of the day.`);
     }
 
+    if (plan) {
+      await reconcileScheduledMessage({ token: SLACK_BOT_TOKEN, channel: SLACK_CHANNEL_ID_TIER2, text: lines.join("\n"), heading: lines[0], plan });
+      return;
+    }
     await postToSlack({
       token: SLACK_BOT_TOKEN,
       channel: SLACK_CHANNEL_ID_TIER2,
