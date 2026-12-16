@@ -25,10 +25,12 @@ export async function postToSlack({ token, channel, text }) {
 import { stillOpen } from "./lib/notificationSchedule.js";
 
 async function slackCall(token, method, args) {
-  const res = await fetch("https://slack.com/api/" + method, {
-    method: "POST",
-    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json; charset=utf-8" },
-    body: JSON.stringify(args),
+  const list = method === "chat.scheduledMessages.list";
+  const url = "https://slack.com/api/" + method + (list ? "?" + new URLSearchParams(args) : "");
+  const res = await fetch(url, {
+    method: list ? "GET" : "POST",
+    headers: { Authorization: "Bearer " + token, ...(list ? {} : { "Content-Type": "application/json; charset=utf-8" }) },
+    ...(list ? {} : { body: JSON.stringify(args) }),
     signal: AbortSignal.timeout(20000)
   });
   const data = await res.json().catch(() => null);
